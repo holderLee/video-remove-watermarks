@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { useCounterStore } from '@/stores/counter'
-import { storeToRefs } from 'pinia'
-
 const counterStore = useCounterStore()
 const { count, doubleCount } = storeToRefs(counterStore)
+
+function handleClick() {
+  counterStore.increment()
+  ElMessage.success(`当前 count：${count.value}`)
+}
 </script>
 
 <template>
@@ -13,7 +15,7 @@ const { count, doubleCount } = storeToRefs(counterStore)
     <p class="demo">
       Pinia 示例：count = {{ count }}，double = {{ doubleCount }}
     </p>
-    <button type="button" @click="counterStore.increment">+1</button>
+    <el-button type="primary" @click="handleClick">+1</el-button>
   </main>
 </template>
 
@@ -42,19 +44,5 @@ p {
 
 .demo {
   font-size: 0.95rem;
-}
-
-button {
-  margin-top: 8px;
-  padding: 8px 16px;
-  border: 1px solid #d1d5db;
-  border-radius: 8px;
-  background: #fff;
-  color: #111827;
-  cursor: pointer;
-}
-
-button:hover {
-  background: #f9fafb;
 }
 </style>
