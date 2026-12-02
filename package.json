@@ -11,6 +11,7 @@
   "dependencies": {
     "@webav/av-cliper": "^1.2.8",
     "element-plus": "^2.14.8",
+    "hash-wasm": "^4.13.0",
     "lodash-es": "^4.18.1",
     "opfs-tools": "^0.8.1",
     "pinia": "^4.1.0",

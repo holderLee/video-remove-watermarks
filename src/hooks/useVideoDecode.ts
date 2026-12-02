@@ -1,13 +1,6 @@
 import { MP4Clip } from "@webav/av-cliper";
 import { file, write } from "opfs-tools";
-
-// 文件内容指纹
-export async function getContentHash(arrayBuffer: ArrayBuffer) {
-  const hashBuffer = await crypto.subtle.digest("SHA-256", arrayBuffer);
-  const hashArray = Array.from(new Uint8Array(hashBuffer));
-  const hashHex = hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
-  return hashHex;
-}
+import { getFileContentId } from "@/utils/contentHash";
 // 视频信息来源
 export interface VideoSource {
   id: string;
@@ -93,10 +86,30 @@ class VideoDecoder {
 export const videoDecoder = new VideoDecoder();
 export function useVideoDecode() {
   const imgs = ref([]); // 展示页面图片数组
+  /** 内容指纹计算进度，范围 0~1，供上传/校验 UI 使用 */
+  const hashProgress = ref(0)
+  /** 是否正在计算文件内容指纹 */
+  const hashing = ref(false)
 
   // 本地选择文件
   const localFile = async (file: File) => {
-    const id = await getContentHash(await file.arrayBuffer());
+    /**
+     * 先通过 Worker 流式计算全文件 SHA-256，得到稳定 contentId。
+     * 使用流式分块而非整文件 arrayBuffer，降低大视频内存峰值。
+     */
+    hashing.value = true
+    hashProgress.value = 0
+    let id: string
+    try {
+      id = await getFileContentId(file, {
+        onProgress: (loaded, total) => {
+          hashProgress.value = total > 0 ? loaded / total : 0
+        },
+      })
+    } finally {
+      hashing.value = false
+    }
+
     const clip = await videoDecoder.decode({
       id,
       stream: file.stream(),
@@ -121,6 +134,8 @@ export function useVideoDecode() {
   }
   return {
     imgs,
-    localFile
+    localFile,
+    hashing,
+    hashProgress,
   }
 }

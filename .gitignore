@@ -18,6 +18,7 @@ dist-ssr
 *.avi
 *.mkv
 src/assets/video/
+*.md
 
 # Editor directories and files
 .vscode/*
