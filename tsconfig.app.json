@@ -10,6 +10,14 @@
       "@/*": ["./src/*"]
     },
 
+    /* 让 IDE / tsserver 正确理解 .vue，并识别 auto-import 全局类型 */
+    "plugins": [
+      {
+        "name": "@vue/typescript-plugin",
+        "languages": ["vue"]
+      }
+    ],
+
     /* Linting */
     "noUnusedLocals": true,
     "noUnusedParameters": true,
@@ -17,10 +25,9 @@
     "noFallthroughCasesInSwitch": true
   },
   "include": [
-    "src/**/*.ts",
-    "src/**/*.tsx",
+    "env.d.ts",
+    "src/**/*",
     "src/**/*.vue",
-    "src/types/auto-imports.d.ts",
-    "src/types/components.d.ts"
+    "src/**/*.d.ts"
   ]
 }

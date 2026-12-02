@@ -1,9 +1,19 @@
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
+
 :root {
-  font-family: system-ui, 'Segoe UI', Roboto, sans-serif;
+  --font-sans: 'Plus Jakarta Sans', 'Segoe UI', sans-serif;
+  --color-text: #1c2333;
+  --color-muted: #8b95a8;
+  --color-page: #eef2f7;
+  --color-card: #ffffff;
+  --color-accent-start: #4158d0;
+  --color-accent-end: #c850c0;
+
+  font-family: var(--font-sans);
   line-height: 1.5;
   font-weight: 400;
-  color: #213547;
-  background-color: #ffffff;
+  color: var(--color-text);
+  background-color: var(--color-page);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -20,9 +30,16 @@ body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
+  background: var(--color-page);
 }
 
 #app {
   width: 100%;
   min-height: 100vh;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
 }
