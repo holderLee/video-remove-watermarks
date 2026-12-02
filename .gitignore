@@ -12,6 +12,13 @@ dist
 dist-ssr
 *.local
 
+# Local media samples (do not push large binaries)
+*.mp4
+*.mov
+*.avi
+*.mkv
+src/assets/video/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

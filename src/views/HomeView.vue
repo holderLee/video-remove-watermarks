@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVideoDecode } from '@/hooks/useVideoDecode'
 const counterStore = useCounterStore()
 const { count, doubleCount } = storeToRefs(counterStore)
 
@@ -6,6 +7,8 @@ function handleClick() {
   counterStore.increment()
   ElMessage.success(`当前 count：${count.value}`)
 }
+
+const { localFile } = useVideoDecode()
 </script>
 
 <template>
@@ -16,6 +19,16 @@ function handleClick() {
       Pinia 示例：count = {{ count }}，double = {{ doubleCount }}
     </p>
     <el-button type="primary" @click="handleClick">+1</el-button>
+
+    <el-upload
+      :show-file-list="false"
+      class="upload-demo"
+      :limit="1"
+      :before-upload="localFile"
+    >
+      <el-button type="primary">Click to upload</el-button>
+
+    </el-upload>
   </main>
 </template>
 
