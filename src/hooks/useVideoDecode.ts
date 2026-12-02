@@ -80,6 +80,33 @@ function revokeObjectUrls(urls: string[]) {
   }
 }
 
+/**
+ * 预览缩略图最大张数硬上限。
+ * 取值 300：约等于「5 分钟视频、每秒 1 张」的量级（5×60=300），
+ * 更长视频不会再按秒线性涨到几千张，而是均匀抽稀到不超过该上限。
+ */
+const MAX_THUMBNAIL_COUNT = 300;
+
+/** 缩略图导出宽度（像素），只影响单张清晰度/体积，不决定张数 */
+const THUMBNAIL_WIDTH = 50;
+
+/**
+ * 根据视频时长计算 thumbnails 的 step（单位：微秒）。
+ *
+ * WebAV 的 step 表示相邻缩略图的时间间隔；写死 1e6（1 秒）会长视频爆炸。
+ * 这里用「总时长 / 最大张数」反推间隔，使整片均匀采样且张数约 ≤ MAX_THUMBNAIL_COUNT。
+ *
+ * @param durationUs clip.meta.duration（微秒）
+ */
+function calcThumbnailStepUs(durationUs: number): number {
+  if (!Number.isFinite(durationUs) || durationUs <= 0) {
+    // 时长异常时退回 1 秒间隔，避免 step 为 0/NaN 导致异常行为
+    return 1e6;
+  }
+  // 至少为 1 微秒，避免除零或非法 step
+  return Math.max(Math.floor(durationUs / MAX_THUMBNAIL_COUNT), 1);
+}
+
 /** 视频解码与缩略图缓存（模块单例，见文件底部 videoDecoder） */
 class VideoDecoder {
   /** contentId → 已 ready 的 MP4Clip，避免同 id 重复创建解码器 */
@@ -132,17 +159,27 @@ class VideoDecoder {
     if (!clip) {
       throw new Error("clip is not ready");
     }
+
     /**
-     * 生成缩略图，默认每个关键帧生成一个 100px 宽度的缩略图。
+     * 按时长计算 step，限制预览缩略图总量。
+     * - duration：微秒
+     * - step：微秒，相邻缩略图间隔
+     * - 张数约等于 duration/step，并受 MAX_THUMBNAIL_COUNT 约束
+     *
      * https://webav-tech.github.io/WebAV/_api/av-cliper/classes/MP4Clip.html#thumbnails
-     * type ThumbnailOpts = {
-        start: number;
-        end: number;
-        step: number;
-      };
      */
-    const thumbnails = await clip.thumbnails(50, { step: 1e6 });
-    console.log("🚀 ~ VideoDecoder ~ thumbnails ~ thumbnails:", thumbnails);
+    const durationUs = clip.meta.duration;
+    const stepUs = calcThumbnailStepUs(durationUs);
+    const thumbnails = await clip.thumbnails(THUMBNAIL_WIDTH, {
+      step: stepUs,
+    });
+    console.log("🚀 ~ VideoDecoder ~ thumbnails ~ thumbnails:", {
+      durationUs,
+      stepUs,
+      maxCount: MAX_THUMBNAIL_COUNT,
+      actualCount: thumbnails.length,
+      thumbnails,
+    });
 
     this.thumbnailsMap.set(source.id, thumbnails);
 
