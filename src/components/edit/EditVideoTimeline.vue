@@ -418,12 +418,13 @@ watch(
   /* 线从指针头下方穿过帧条高度 */
   height: calc(10px + 56px);
   width: 12px;
-  transform: translateX(-50%);
+  transform: translate3d(-50%, 0, 0);
   pointer-events: none;
   z-index: 30;
   display: flex;
   flex-direction: column;
   align-items: center;
+  will-change: left;
 }
 
 .timeline__playhead-head {

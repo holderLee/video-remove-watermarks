@@ -30,36 +30,82 @@ const playing = ref(false)
 const frames = ref<VideoTimelineFrame[]>([])
 
 const applyToAll = ref(false)
-/** 实际视频画面尺寸（object-fit:contain 后的内容区）；0 表示尚未就绪 */
-const previewSize = ref({ width: 0, height: 0 })
-const initialRectsLaidOut = ref(false)
-const modules = ref<SelectionModule[]>([
-  {
-    id: createId(),
-    kind: 'subtitle',
-    startSec: 0,
-    endSec: 10,
-    rect: createDefaultRect('subtitle', 0),
+
+/** 每个视频独立的透明框 / 选区状态，切换视频互不覆盖 */
+interface VideoEditState {
+  modules: SelectionModule[]
+  activeModuleId: string | null
+  /** 该片 object-fit:contain 后的画面尺寸；0 表示尚未就绪 */
+  previewSize: { width: number; height: number }
+  initialRectsLaidOut: boolean
+}
+
+function createId() {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+function createDefaultModules(durationSec: number): SelectionModule[] {
+  return [
+    {
+      id: createId(),
+      kind: 'subtitle',
+      startSec: 0,
+      endSec: Math.min(10, durationSec || 10) || 10,
+      rect: createDefaultRect('subtitle', 0),
+    },
+    {
+      id: createId(),
+      kind: 'watermark',
+      startSec: 0,
+      endSec: Math.min(15, durationSec || 15) || 15,
+      rect: createDefaultRect('watermark', 0),
+    },
+  ]
+}
+
+const editByUid = reactive<Record<string, VideoEditState>>({})
+
+function ensureVideoEdit(uid: string): VideoEditState {
+  const existing = editByUid[uid]
+  if (existing) return existing
+
+  const durationSec =
+    readyItems.value.find((item) => item.uid === uid)?.duration ?? 0
+  const nextModules = createDefaultModules(durationSec)
+  const state: VideoEditState = {
+    modules: nextModules,
+    activeModuleId: nextModules[0]?.id ?? null,
+    previewSize: { width: 0, height: 0 },
+    initialRectsLaidOut: false,
+  }
+  editByUid[uid] = state
+  return state
+}
+
+function activeEdit(): VideoEditState | null {
+  const uid = activeUid.value
+  if (!uid) return null
+  return ensureVideoEdit(uid)
+}
+
+const modules = computed(() => activeEdit()?.modules ?? [])
+const activeModuleId = computed({
+  get: () => activeEdit()?.activeModuleId ?? null,
+  set: (id) => {
+    const state = activeEdit()
+    if (state) state.activeModuleId = id
   },
-  {
-    id: createId(),
-    kind: 'watermark',
-    startSec: 0,
-    endSec: 15,
-    rect: createDefaultRect('watermark', 0),
-  },
-])
-const activeModuleId = ref<string | null>(modules.value[0]?.id ?? null)
+})
 
 /** 按真实预览尺寸，把框放到视频容器正下方居中 */
-function layoutModuleRectsToBottom() {
-  const { width, height } = previewSize.value
+function layoutModuleRectsToBottom(state: VideoEditState) {
+  const { width, height } = state.previewSize
   if (width <= 0 || height <= 0) return
   const kindCounter: Record<SelectionKind, number> = {
     subtitle: 0,
     watermark: 0,
   }
-  for (const mod of modules.value) {
+  for (const mod of state.modules) {
     const index = kindCounter[mod.kind]
     mod.rect = createDefaultRect(mod.kind, index, width, height)
     kindCounter[mod.kind] += 1
@@ -68,6 +114,7 @@ function layoutModuleRectsToBottom() {
 
 /** 窗口缩放时，透明框按预览区宽高比例同步缩放，避免掉出视频 */
 function scaleModuleRects(
+  state: VideoEditState,
   from: { width: number; height: number },
   to: { width: number; height: number },
 ) {
@@ -76,7 +123,7 @@ function scaleModuleRects(
   }
   if (from.width === to.width && from.height === to.height) return
 
-  for (const mod of modules.value) {
+  for (const mod of state.modules) {
     mod.rect = scaleRect(
       mod.rect,
       from.width,
@@ -88,7 +135,10 @@ function scaleModuleRects(
 }
 
 function onPreviewContentSize(size: { width: number; height: number }) {
-  const prev = { ...previewSize.value }
+  const state = activeEdit()
+  if (!state) return
+
+  const prev = { ...state.previewSize }
   const next = {
     width: Math.round(size.width),
     height: Math.round(size.height),
@@ -102,19 +152,19 @@ function onPreviewContentSize(size: { width: number; height: number }) {
     return
   }
 
-  previewSize.value = next
+  state.previewSize = next
 
-  if (!initialRectsLaidOut.value) {
-    layoutModuleRectsToBottom()
-    initialRectsLaidOut.value = true
+  if (!state.initialRectsLaidOut) {
+    layoutModuleRectsToBottom(state)
+    state.initialRectsLaidOut = true
     return
   }
 
   // 仅在「上一帧也是有效画面尺寸」时比例缩放，否则只做 clamp，防止被错误放大
   if (prev.width > 0 && prev.height > 0) {
-    scaleModuleRects(prev, next)
+    scaleModuleRects(state, prev, next)
   } else {
-    for (const mod of modules.value) {
+    for (const mod of state.modules) {
       mod.rect = clampRect(mod.rect, next.width, next.height)
     }
   }
@@ -126,6 +176,14 @@ watch(
     if (!list.length) {
       ElMessage.warning('Please upload videos first')
       void router.replace('/')
+      return
+    }
+    // 已删除的视频释放其选区状态
+    const alive = new Set(list.map((item) => item.uid))
+    for (const uid of Object.keys(editByUid)) {
+      if (!alive.has(uid)) {
+        delete editByUid[uid]
+      }
     }
   },
   { immediate: true },
@@ -133,18 +191,15 @@ watch(
 
 watch(
   () => activeItem.value?.uid,
-  () => {
+  (uid) => {
     currentTime.value = 0
     playing.value = false
     duration.value = activeItem.value?.duration ?? 0
     rebuildFrames()
+    if (uid) ensureVideoEdit(uid)
   },
   { immediate: true },
 )
-
-function createId() {
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-}
 
 function rebuildFrames() {
   const extracted = activeItem.value?.frames
@@ -186,15 +241,19 @@ function onSeek(time: number) {
 
 function onDuration(sec: number) {
   duration.value = sec
-  modules.value = modules.value.map((mod) => ({
-    ...mod,
-    endSec: Math.min(mod.endSec, sec || mod.endSec),
-  }))
+  const state = activeEdit()
+  if (!state) return
+  for (const mod of state.modules) {
+    mod.endSec = Math.min(mod.endSec, sec || mod.endSec)
+  }
 }
 
 function addModule(kind: SelectionKind) {
-  if (!canAddSelection(modules.value, kind)) {
-    const kindCount = modules.value.filter((m) => m.kind === kind).length
+  const state = activeEdit()
+  if (!state) return
+
+  if (!canAddSelection(state.modules, kind)) {
+    const kindCount = state.modules.filter((m) => m.kind === kind).length
     if (kindCount >= MAX_SELECTION_PER_KIND) {
       ElMessage.warning(
         `Maximum ${MAX_SELECTION_PER_KIND} ${kind} selections allowed (index 0-${MAX_SELECTION_PER_KIND - 1})`,
@@ -206,7 +265,7 @@ function addModule(kind: SelectionKind) {
   }
   const end = Math.min(duration.value || 10, kind === 'subtitle' ? 10 : 15)
   // sameKindCount 即新项的 0-based index（0~4）
-  const sameKindCount = modules.value.filter((m) => m.kind === kind).length
+  const sameKindCount = state.modules.filter((m) => m.kind === kind).length
   const next: SelectionModule = {
     id: createId(),
     kind,
@@ -215,18 +274,20 @@ function addModule(kind: SelectionKind) {
     rect: createDefaultRect(
       kind,
       sameKindCount,
-      previewSize.value.width,
-      previewSize.value.height,
+      state.previewSize.width,
+      state.previewSize.height,
     ),
   }
-  modules.value.push(next)
-  activeModuleId.value = next.id
+  state.modules.push(next)
+  state.activeModuleId = next.id
 }
 
 function removeModule(id: string) {
-  modules.value = modules.value.filter((mod) => mod.id !== id)
-  if (activeModuleId.value === id) {
-    activeModuleId.value = modules.value[0]?.id ?? null
+  const state = activeEdit()
+  if (!state) return
+  state.modules = state.modules.filter((mod) => mod.id !== id)
+  if (state.activeModuleId === id) {
+    state.activeModuleId = state.modules[0]?.id ?? null
   }
 }
 
@@ -235,25 +296,30 @@ function selectModule(id: string) {
 }
 
 function changeModule(id: string, patch: Partial<SelectionModule>) {
-  const target = modules.value.find((mod) => mod.id === id)
+  const state = activeEdit()
+  if (!state) return
+  const target = state.modules.find((mod) => mod.id === id)
   if (!target) return
   Object.assign(target, patch)
 }
 
 function changeRect(id: string, rect: SelectionRect) {
-  const target = modules.value.find((mod) => mod.id === id)
+  const state = activeEdit()
+  if (!state) return
+  const target = state.modules.find((mod) => mod.id === id)
   if (!target) return
   target.rect = clampRect(
     rect,
-    previewSize.value.width,
-    previewSize.value.height,
+    state.previewSize.width,
+    state.previewSize.height,
   )
 }
 
 function onGenerate() {
-  if (!modules.value.length) return
+  const state = activeEdit()
+  if (!state?.modules.length) return
   ElMessage.success(
-    `Ready to generate · ${modules.value.length} selection(s) · ${readyItems.value.length} video(s)`,
+    `Ready to generate · ${state.modules.length} selection(s) · ${readyItems.value.length} video(s)`,
   )
 }
 

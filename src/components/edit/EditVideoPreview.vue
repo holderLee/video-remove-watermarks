@@ -32,6 +32,35 @@ const objectUrl = ref<string | null>(null)
 const containerSize = ref({ width: 0, height: 0 })
 const videoNaturalSize = ref({ width: 0, height: 0 })
 let resizeObserver: ResizeObserver | null = null
+/** 播放中用 rAF 高频同步 currentTime，避免 timeupdate（约 4Hz）导致指针跳动 */
+let timeRafId = 0
+
+function stopTimeRaf() {
+  if (timeRafId) {
+    cancelAnimationFrame(timeRafId)
+    timeRafId = 0
+  }
+}
+
+function emitVideoTime() {
+  const video = videoRef.value
+  if (!video) return
+  emit('update:currentTime', video.currentTime)
+}
+
+function startTimeRaf() {
+  stopTimeRaf()
+  const tick = () => {
+    const video = videoRef.value
+    if (!video || video.paused || video.ended) {
+      timeRafId = 0
+      return
+    }
+    emit('update:currentTime', video.currentTime)
+    timeRafId = requestAnimationFrame(tick)
+  }
+  timeRafId = requestAnimationFrame(tick)
+}
 
 const contentBox = computed<VideoContentBox>(() =>
   getVideoContentBox(
@@ -82,6 +111,7 @@ onMounted(() => {
 watch(
   () => props.item?.uid,
   () => {
+    stopTimeRaf()
     if (objectUrl.value) {
       URL.revokeObjectURL(objectUrl.value)
       objectUrl.value = null
@@ -118,9 +148,10 @@ watch(
 watch(contentBox, () => emitContentSize(), { deep: true })
 
 function onTimeUpdate() {
+  // 播放中由 rAF 驱动；暂停/seek 仍依赖 timeupdate 兜底
   const video = videoRef.value
-  if (!video) return
-  emit('update:currentTime', video.currentTime)
+  if (!video || !video.paused) return
+  emitVideoTime()
 }
 
 function onLoadedMetadata() {
@@ -139,13 +170,23 @@ function onLoadedMetadata() {
 
 function onPlay() {
   emit('playChange', true)
+  startTimeRaf()
 }
 
 function onPause() {
+  stopTimeRaf()
   emit('playChange', false)
+  emitVideoTime()
+}
+
+function onEnded() {
+  stopTimeRaf()
+  emit('playChange', false)
+  emitVideoTime()
 }
 
 onBeforeUnmount(() => {
+  stopTimeRaf()
   if (objectUrl.value) {
     URL.revokeObjectURL(objectUrl.value)
     objectUrl.value = null
@@ -179,6 +220,7 @@ defineExpose({
       @loadedmetadata="onLoadedMetadata"
       @play="onPlay"
       @pause="onPause"
+      @ended="onEnded"
     />
     <div v-else class="preview__empty">Select a video to preview</div>
 
