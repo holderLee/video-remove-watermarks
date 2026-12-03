@@ -3,15 +3,23 @@ import { Close } from '@element-plus/icons-vue'
 import type { UploadVideoItem } from '@/types/upload'
 import { formatDuration } from '@/utils/uploadValidate'
 
-defineProps<{
+const props = defineProps<{
   items: UploadVideoItem[]
   canProceed: boolean
+  extracting?: boolean
+  extractHint?: string
 }>()
 
 const emit = defineEmits<{
   remove: [uid: string]
   proceed: []
 }>()
+
+const proceedLabel = computed(() => {
+  if (!props.extracting) return 'Further Settings'
+  const hint = props.extractHint?.trim()
+  return hint ? `Extracting ${hint}` : 'Extracting frames…'
+})
 </script>
 
 <template>
@@ -34,6 +42,7 @@ const emit = defineEmits<{
             class="thumb-item__remove"
             circle
             size="small"
+            :disabled="extracting"
             :aria-label="`Remove ${item.name}`"
             @click.stop="emit('remove', item.uid)"
           >
@@ -63,6 +72,7 @@ const emit = defineEmits<{
               class="thumb-item__remove"
               circle
               size="small"
+              :disabled="extracting"
               :aria-label="`Remove ${item.name}`"
               @click.stop="emit('remove', item.uid)"
             >
@@ -77,10 +87,11 @@ const emit = defineEmits<{
     <el-button
       class="further-btn"
       type="primary"
-      :disabled="!canProceed"
-      @click="emit('proceed')"
+      :disabled="!canProceed || extracting"
+      :loading="extracting"
+      @click.stop="emit('proceed')"
     >
-      Further Settings
+      {{ proceedLabel }}
     </el-button>
   </div>
 </template>

@@ -11,12 +11,25 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    EditParamsPanel: typeof import('./../components/edit/EditParamsPanel.vue')['default']
+    EditVideoPreview: typeof import('./../components/edit/EditVideoPreview.vue')['default']
+    EditVideoSwitcher: typeof import('./../components/edit/EditVideoSwitcher.vue')['default']
+    EditVideoTimeline: typeof import('./../components/edit/EditVideoTimeline.vue')['default']
     ElButton: typeof import('element-plus/es')['ElButton']
+    ElCheckbox: typeof import('element-plus/es')['ElCheckbox']
     ElIcon: typeof import('element-plus/es')['ElIcon']
+    ElInput: typeof import('element-plus/es')['ElInput']
+    ElOption: typeof import('element-plus/es')['ElOption']
     ElProgress: typeof import('element-plus/es')['ElProgress']
+    ElSelect: typeof import('element-plus/es')['ElSelect']
+    ElTabPane: typeof import('element-plus/es')['ElTabPane']
+    ElTabs: typeof import('element-plus/es')['ElTabs']
+    ElTooltip: typeof import('element-plus/es')['ElTooltip']
     ElUpload: typeof import('element-plus/es')['ElUpload']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
+    SelectionModuleCard: typeof import('./../components/edit/SelectionModuleCard.vue')['default']
+    SelectionOverlayLayer: typeof import('./../components/edit/SelectionOverlayLayer.vue')['default']
     UploadDropzone: typeof import('./../components/upload/UploadDropzone.vue')['default']
     UploadThumbList: typeof import('./../components/upload/UploadThumbList.vue')['default']
   }

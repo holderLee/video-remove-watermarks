@@ -7,6 +7,7 @@ import { MP4Clip } from "@webav/av-cliper";
  * 使用别名 opfsFile，避免与「用户选择的 File 参数」同名混淆。
  */
 import { file as opfsFile, write } from "opfs-tools";
+import type { VideoTimelineFrame } from "@/types/upload";
 import { getFileContentId } from "@/utils/contentHash";
 
 /**
@@ -81,31 +82,13 @@ function revokeObjectUrls(urls: string[]) {
 }
 
 /**
- * 预览缩略图最大张数硬上限。
- * 取值 300：约等于「5 分钟视频、每秒 1 张」的量级（5×60=300），
- * 更长视频不会再按秒线性涨到几千张，而是均匀抽稀到不超过该上限。
+ * 时间轴缩略图固定间隔：1 秒一张（WebAV step 单位为微秒）。
+ * 张数 ≈ 视频时长（秒）；过大体积 / 过长时长由上传页 UPLOAD_LIMITS 拦截。
  */
-const MAX_THUMBNAIL_COUNT = 300;
+const THUMBNAIL_STEP_US = 1e6;
 
 /** 缩略图导出宽度（像素），只影响单张清晰度/体积，不决定张数 */
 const THUMBNAIL_WIDTH = 50;
-
-/**
- * 根据视频时长计算 thumbnails 的 step（单位：微秒）。
- *
- * WebAV 的 step 表示相邻缩略图的时间间隔；写死 1e6（1 秒）会长视频爆炸。
- * 这里用「总时长 / 最大张数」反推间隔，使整片均匀采样且张数约 ≤ MAX_THUMBNAIL_COUNT。
- *
- * @param durationUs clip.meta.duration（微秒）
- */
-function calcThumbnailStepUs(durationUs: number): number {
-  if (!Number.isFinite(durationUs) || durationUs <= 0) {
-    // 时长异常时退回 1 秒间隔，避免 step 为 0/NaN 导致异常行为
-    return 1e6;
-  }
-  // 至少为 1 微秒，避免除零或非法 step
-  return Math.max(Math.floor(durationUs / MAX_THUMBNAIL_COUNT), 1);
-}
 
 /** 视频解码与缩略图缓存（模块单例，见文件底部 videoDecoder） */
 class VideoDecoder {
@@ -161,22 +144,15 @@ class VideoDecoder {
     }
 
     /**
-     * 按时长计算 step，限制预览缩略图总量。
-     * - duration：微秒
-     * - step：微秒，相邻缩略图间隔
-     * - 张数约等于 duration/step，并受 MAX_THUMBNAIL_COUNT 约束
-     *
+     * 固定每秒一帧。
      * https://webav-tech.github.io/WebAV/_api/av-cliper/classes/MP4Clip.html#thumbnails
      */
-    const durationUs = clip.meta.duration;
-    const stepUs = calcThumbnailStepUs(durationUs);
     const thumbnails = await clip.thumbnails(THUMBNAIL_WIDTH, {
-      step: stepUs,
+      step: THUMBNAIL_STEP_US,
     });
     console.log("🚀 ~ VideoDecoder ~ thumbnails ~ thumbnails:", {
-      durationUs,
-      stepUs,
-      maxCount: MAX_THUMBNAIL_COUNT,
+      durationUs: clip.meta.duration,
+      stepUs: THUMBNAIL_STEP_US,
       actualCount: thumbnails.length,
       thumbnails,
     });
@@ -221,6 +197,129 @@ class VideoDecoder {
 }
 
 export const videoDecoder = new VideoDecoder();
+
+/**
+ * 用 HTMLVideoElement 按固定秒间隔抓帧。
+ * 与编辑页预览共用同一时间基，避免 WebAV CTS 与 video.currentTime 错位导致指针对不上画面。
+ */
+async function captureTimelineFrames(
+  videoFile: File,
+  stepSec = 1,
+): Promise<VideoTimelineFrame[]> {
+  const objectUrl = URL.createObjectURL(videoFile);
+  const video = document.createElement("video");
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = "auto";
+  video.src = objectUrl;
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      video.onloadedmetadata = () => resolve();
+      video.onerror = () =>
+        reject(new Error("Failed to load video for timeline frames"));
+    });
+
+    const duration = video.duration;
+    if (!Number.isFinite(duration) || duration <= 0) {
+      throw new Error("Invalid video duration");
+    }
+
+    const canvas = document.createElement("canvas");
+    const width = THUMBNAIL_WIDTH;
+    const height = Math.max(
+      1,
+      Math.round(width * ((video.videoHeight || 1) / (video.videoWidth || 1))),
+    );
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      throw new Error("Canvas unavailable");
+    }
+
+    const seekTo = (time: number) =>
+      new Promise<void>((resolve, reject) => {
+        const onSeeked = () => {
+          cleanup();
+          resolve();
+        };
+        const onError = () => {
+          cleanup();
+          reject(new Error("Seek failed while capturing frames"));
+        };
+        const cleanup = () => {
+          video.removeEventListener("seeked", onSeeked);
+          video.removeEventListener("error", onError);
+        };
+        video.addEventListener("seeked", onSeeked);
+        video.addEventListener("error", onError);
+        // 避开部分文件 duration 末端无法 seek 的问题
+        video.currentTime = Math.min(time, Math.max(0, duration - 1e-3));
+      });
+
+    const toBlob = () =>
+      new Promise<Blob | null>((resolve) => {
+        canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.72);
+      });
+
+    const frames: VideoTimelineFrame[] = [];
+    for (let t = 0; t < duration; t += stepSec) {
+      const timeSec = Math.min(t, Math.max(0, duration - 1e-3));
+      await seekTo(timeSec);
+      ctx.drawImage(video, 0, 0, width, height);
+      const blob = await toBlob();
+      if (!blob) continue;
+      frames.push({
+        url: URL.createObjectURL(blob),
+        timeSec,
+      });
+    }
+
+    if (!frames.length) {
+      throw new Error("No timeline frames captured");
+    }
+    return frames;
+  } finally {
+    video.removeAttribute("src");
+    video.load();
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+/**
+ * 对单个本地视频：contentId → OPFS 预热 → 与预览同源的时间轴抽帧。
+ * 返回的 frames[].url 由调用方负责 revoke。
+ */
+export async function extractVideoFrames(
+  videoFile: File,
+  options?: {
+    onHashProgress?: (ratio: number) => void;
+    signal?: AbortSignal;
+  },
+): Promise<{
+  contentId: string;
+  frames: VideoTimelineFrame[];
+}> {
+  const id = await getFileContentId(videoFile, {
+    onProgress: (loaded, total) => {
+      options?.onHashProgress?.(total > 0 ? loaded / total : 0);
+    },
+    signal: options?.signal,
+  });
+
+  // OPFS / decoder 预热，供后续处理复用；时间轴帧改走 HTML video 以保证与预览对齐
+  const alreadyInOpfs = await opfsFile(id).exists();
+  const clip = await videoDecoder.decode(
+    alreadyInOpfs ? { id } : { id, stream: videoFile.stream() },
+  );
+  if (!clip) {
+    throw new Error("Failed to decode video");
+  }
+
+  const frames = await captureTimelineFrames(videoFile, 1);
+  return { contentId: id, frames };
+}
 
 export function useVideoDecode() {
   /** 页面展示用的缩略图 ObjectURL 列表（blob: 协议，必须成对 revoke） */

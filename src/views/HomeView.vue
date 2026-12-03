@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { useRouter } from 'vue-router'
 import UploadDropzone from '@/components/upload/UploadDropzone.vue'
 import UploadThumbList from '@/components/upload/UploadThumbList.vue'
+import { useUploadStore } from '@/stores/upload'
 import { UPLOAD_LIMITS, type UploadVideoItem } from '@/types/upload'
 import {
   isAcceptedVideoFile,
@@ -8,21 +10,24 @@ import {
   readVideoPreview,
 } from '@/utils/uploadValidate'
 
-const items = ref<UploadVideoItem[]>([])
+const router = useRouter()
+const uploadStore = useUploadStore()
+
+const items = computed(() => uploadStore.items)
+
+const extracting = computed(() => uploadStore.extracting)
+const extractHint = computed(() => uploadStore.extractHint)
 
 const readyCount = computed(
   () => items.value.filter((item) => item.status === 'ready').length,
 )
 const canProceed = computed(
-  () => readyCount.value > 0 && items.value.every((item) => item.status !== 'loading'),
+  () =>
+    readyCount.value > 0 &&
+    items.value.every((item) => item.status !== 'loading') &&
+    !extracting.value,
 )
 const atLimit = computed(() => items.value.length >= UPLOAD_LIMITS.maxCount)
-
-function revokeCover(item: UploadVideoItem) {
-  if (item.coverUrl?.startsWith('blob:')) {
-    URL.revokeObjectURL(item.coverUrl)
-  }
-}
 
 function createUid() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`
@@ -32,20 +37,23 @@ async function processFile(file: File) {
   const uid = createUid()
   const draft: UploadVideoItem = {
     uid,
-    file,
+    // File 不需要做成深度响应式，避免 Proxy 影响后续 createObjectURL
+    file: markRaw(file),
     name: file.name,
     status: 'loading',
     progress: 8,
   }
-  items.value.push(draft)
+  uploadStore.addItem(draft)
 
   const tick = window.setInterval(() => {
-    const current = items.value.find((item) => item.uid === uid)
+    const current = uploadStore.items.find((item) => item.uid === uid)
     if (!current || current.status !== 'loading') {
       window.clearInterval(tick)
       return
     }
-    current.progress = Math.min(current.progress + 12, 90)
+    uploadStore.updateItem(uid, {
+      progress: Math.min(current.progress + 12, 90),
+    })
   }, 180)
 
   try {
@@ -62,30 +70,33 @@ async function processFile(file: File) {
       throw new Error(`Max ${UPLOAD_LIMITS.maxDurationSec}s`)
     }
 
-    const current = items.value.find((item) => item.uid === uid)
+    const current = uploadStore.items.find((item) => item.uid === uid)
     if (!current) {
       URL.revokeObjectURL(preview.coverUrl)
       return
     }
 
-    current.status = 'ready'
-    current.progress = 100
-    current.duration = preview.duration
-    current.coverUrl = preview.coverUrl
+    uploadStore.updateItem(uid, {
+      status: 'ready',
+      progress: 100,
+      duration: preview.duration,
+      coverUrl: preview.coverUrl,
+    })
   } catch (error) {
-    const current = items.value.find((item) => item.uid === uid)
+    const current = uploadStore.items.find((item) => item.uid === uid)
     if (!current) return
-    current.status = 'error'
-    current.progress = 0
-    current.errorMessage =
-      error instanceof Error ? error.message : 'Upload failed'
+    uploadStore.updateItem(uid, {
+      status: 'error',
+      progress: 0,
+      errorMessage: error instanceof Error ? error.message : 'Upload failed',
+    })
   } finally {
     window.clearInterval(tick)
   }
 }
 
 async function handleFiles(files: File[]) {
-  const remain = UPLOAD_LIMITS.maxCount - items.value.length
+  const remain = UPLOAD_LIMITS.maxCount - uploadStore.items.length
   if (remain <= 0) {
     ElMessage.warning(`Maximum ${UPLOAD_LIMITS.maxCount} videos allowed`)
     return
@@ -100,24 +111,42 @@ async function handleFiles(files: File[]) {
 }
 
 function removeItem(uid: string) {
-  const index = items.value.findIndex((item) => item.uid === uid)
-  if (index < 0) return
-  const [removed] = items.value.splice(index, 1)
-  if (removed) revokeCover(removed)
+  uploadStore.removeItem(uid)
 }
 
-function handleProceed() {
-  if (!canProceed.value) return
-  ElMessage.success(
-    `${readyCount.value} video(s) ready. Edit page will come after you confirm this layout.`,
-  )
-}
+async function handleProceed() {
+  if (extracting.value) return
 
-onBeforeUnmount(() => {
-  for (const item of items.value) {
-    revokeCover(item)
+  if (
+    readyCount.value <= 0 ||
+    items.value.some((item) => item.status === 'loading')
+  ) {
+    ElMessage.warning('Please wait until at least one video is ready')
+    return
   }
-})
+
+  const firstReady = uploadStore.readyItems[0]
+  if (!firstReady) {
+    ElMessage.warning('Please upload a video first')
+    return
+  }
+
+  const activeStillValid = uploadStore.readyItems.some(
+    (item) => item.uid === uploadStore.activeUid,
+  )
+  if (!activeStillValid) {
+    uploadStore.setActive(firstReady.uid)
+  }
+
+  try {
+    await uploadStore.extractAllReadyFrames()
+    await router.push('/edit')
+  } catch (error) {
+    ElMessage.error(
+      error instanceof Error ? error.message : 'Frame extraction failed',
+    )
+  }
+}
 </script>
 
 <template>
@@ -128,7 +157,7 @@ onBeforeUnmount(() => {
     </section>
 
     <UploadDropzone
-      :disabled="atLimit"
+      :disabled="atLimit || extracting"
       :current-count="items.length"
       @files="handleFiles"
     />
@@ -136,6 +165,8 @@ onBeforeUnmount(() => {
     <UploadThumbList
       :items="items"
       :can-proceed="canProceed"
+      :extracting="extracting"
+      :extract-hint="extractHint"
       @remove="removeItem"
       @proceed="handleProceed"
     />
