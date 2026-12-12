@@ -140,7 +140,7 @@ async function handleProceed() {
 
   try {
     await uploadStore.extractAllReadyFrames()
-    await router.push('/edit')
+    await router.push({ name: 'edit' })
   } catch (error) {
     ElMessage.error(
       error instanceof Error ? error.message : 'Frame extraction failed',

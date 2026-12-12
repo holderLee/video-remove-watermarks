@@ -175,7 +175,7 @@ watch(
   (list) => {
     if (!list.length) {
       ElMessage.warning('Please upload videos first')
-      void router.replace('/')
+      void router.replace({ name: 'home' })
       return
     }
     // 已删除的视频释放其选区状态
@@ -324,7 +324,7 @@ function onGenerate() {
 }
 
 function goBackToUpload() {
-  void router.push('/')
+  void router.push({ name: 'home' })
 }
 </script>
 
